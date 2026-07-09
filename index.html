@@ -208,6 +208,18 @@
       font-size: 0.8rem;
     }
 
+    /* Schema builder action buttons (save / reset) */
+    .builder-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.75rem;
+      margin-top: 0.75rem;
+    }
+
+    .builder-actions .btn {
+      flex: 1 1 auto;
+    }
+
     /* ============================================================
        Schema builder rows
        ============================================================ */
@@ -381,6 +393,24 @@
         <button id="add-field-btn" type="button" class="btn btn--full" style="margin-top: 1rem;">
           + Add field
         </button>
+
+        <div class="builder-actions">
+          <button id="save-file-btn" type="button" class="btn btn--full">
+            Save to file…
+          </button>
+          <button id="load-file-btn" type="button" class="btn btn--full">
+            Load from file…
+          </button>
+          <button id="reset-schema-btn" type="button" class="btn btn--full btn--ghost">
+            Reset to example
+          </button>
+        </div>
+
+        <!-- Hidden input: fallback importer for browsers without the
+             File System Access API (or when opened via file://). -->
+        <input id="import-file-input" type="file" accept="application/json,.json" hidden />
+
+        <p id="builder-status" class="status" role="status" aria-live="polite"></p>
       </section>
 
       <!-- ==================================================
@@ -503,6 +533,7 @@
       const collection = parent ? parent.children : state.fields;
       collection.push(createField());
       renderAll();
+      markSchemaChanged();
     }
 
     /** Recursively remove a field by id (no re-render). */
@@ -519,6 +550,7 @@
     function removeField(id) {
       removeFieldById(id);
       renderAll();
+      markSchemaChanged();
     }
 
     /**
@@ -541,6 +573,7 @@
         renderForm();
         updateJsonPreview();
       }
+      markSchemaChanged();
     }
 
     /* ============================================================
@@ -988,11 +1021,319 @@
     }
 
     /* ============================================================
-       INIT — wire up events and seed an example schema
+       PERSISTENCE MODULE
+       ------------------------------------------------------------
+       Three layers, from most to least persistent:
+       1. A real local .json file via the File System Access API.
+          The chosen file handle is remembered in IndexedDB so the
+          schema can auto-load on the next visit.
+       2. Import / export of a .json file (works everywhere, incl.
+          file://) as a fallback when the API is unavailable.
+       3. localStorage as a silent cache/mirror for resilience.
+       ============================================================ */
+
+    const SCHEMA_STORAGE_KEY = "formToJson.schema.v1";
+    const builderStatusEl = document.getElementById("builder-status");
+    const importFileInput = document.getElementById("import-file-input");
+
+    // File System Access API is only available in secure contexts
+    // (https / localhost) on Chromium browsers — not on file://.
+    const supportsFileSystemAccess =
+      "showSaveFilePicker" in window && "showOpenFilePicker" in window;
+
+    // In-memory link to the on-disk schema file for this session.
+    let linkedFileHandle = null;
+    let fileWritePermitted = false;
+    let autoSaveTimer = null;
+
+    /** Show a transient message near the schema builder controls. */
+    function showBuilderStatus(message) {
+      builderStatusEl.textContent = message;
+      window.clearTimeout(showBuilderStatus._timer);
+      showBuilderStatus._timer = window.setTimeout(() => {
+        builderStatusEl.textContent = "";
+      }, 4000);
+    }
+
+    /**
+     * Sanitize a raw field object loaded from disk/storage so
+     * unexpected data can never break rendering (defensive parsing).
+     */
+    function normalizeField(raw) {
+      return {
+        id: typeof raw.id === "string" ? raw.id : createId(),
+        key: typeof raw.key === "string" ? raw.key : "",
+        label: typeof raw.label === "string" ? raw.label : "",
+        type: FIELD_TYPES[raw.type] ? raw.type : "string",
+        children: Array.isArray(raw.children) ? raw.children.map(normalizeField) : [],
+      };
+    }
+
+    /** Parse a raw JSON string into a validated schema array. */
+    function parseSchemaJson(text) {
+      const parsed = JSON.parse(text);
+      return Array.isArray(parsed) ? parsed.map(normalizeField) : null;
+    }
+
+    /** Serialize the current schema to pretty-printed JSON. */
+    function serializeSchema() {
+      return JSON.stringify(state.fields, null, 2);
+    }
+
+    /* ---- Layer 3: localStorage cache -------------------------- */
+
+    function saveSchemaToStorage() {
+      try {
+        localStorage.setItem(SCHEMA_STORAGE_KEY, serializeSchema());
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
+    function loadSchemaFromStorage() {
+      try {
+        const raw = localStorage.getItem(SCHEMA_STORAGE_KEY);
+        return raw ? parseSchemaJson(raw) : null;
+      } catch {
+        return null;
+      }
+    }
+
+    function clearSchemaStorage() {
+      try {
+        localStorage.removeItem(SCHEMA_STORAGE_KEY);
+      } catch {
+        /* ignore storage errors */
+      }
+    }
+
+    /* ---- IndexedDB: remember the chosen file handle ----------- */
+
+    const IDB_NAME = "formToJson";
+    const IDB_STORE = "handles";
+    const IDB_HANDLE_KEY = "schemaFile";
+
+    function idbOpen() {
+      return new Promise((resolve, reject) => {
+        const request = indexedDB.open(IDB_NAME, 1);
+        request.onupgradeneeded = () =>
+          request.result.createObjectStore(IDB_STORE);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+    }
+
+    async function idbSetHandle(handle) {
+      try {
+        const db = await idbOpen();
+        await new Promise((resolve) => {
+          const tx = db.transaction(IDB_STORE, "readwrite");
+          tx.objectStore(IDB_STORE).put(handle, IDB_HANDLE_KEY);
+          tx.oncomplete = tx.onerror = resolve;
+        });
+        db.close();
+      } catch {
+        /* handle persistence is best-effort */
+      }
+    }
+
+    async function idbGetHandle() {
+      try {
+        const db = await idbOpen();
+        const handle = await new Promise((resolve) => {
+          const tx = db.transaction(IDB_STORE, "readonly");
+          const req = tx.objectStore(IDB_STORE).get(IDB_HANDLE_KEY);
+          req.onsuccess = () => resolve(req.result || null);
+          req.onerror = () => resolve(null);
+        });
+        db.close();
+        return handle;
+      } catch {
+        return null;
+      }
+    }
+
+    async function idbClearHandle() {
+      try {
+        const db = await idbOpen();
+        await new Promise((resolve) => {
+          const tx = db.transaction(IDB_STORE, "readwrite");
+          tx.objectStore(IDB_STORE).delete(IDB_HANDLE_KEY);
+          tx.oncomplete = tx.onerror = resolve;
+        });
+        db.close();
+      } catch {
+        /* ignore */
+      }
+    }
+
+    /* ---- Layer 1: File System Access API helpers -------------- */
+
+    /** Query (and if needed request) permission on a file handle. */
+    async function verifyPermission(handle, readWrite) {
+      const options = { mode: readWrite ? "readwrite" : "read" };
+      if ((await handle.queryPermission(options)) === "granted") return true;
+      if ((await handle.requestPermission(options)) === "granted") return true;
+      return false;
+    }
+
+    /** Write the current schema into the given file handle. */
+    async function writeSchemaToFile(handle) {
+      const writable = await handle.createWritable();
+      await writable.write(serializeSchema());
+      await writable.close();
+    }
+
+    /** Read and validate a schema from the given file handle. */
+    async function readSchemaFromFile(handle) {
+      const file = await handle.getFile();
+      return parseSchemaJson(await file.text());
+    }
+
+    /* ---- Change hook: mirror + debounced auto-save ------------ */
+
+    /**
+     * Called after every schema mutation. Always mirrors to the
+     * localStorage cache; if a writable file is linked, it also
+     * auto-saves to disk (debounced to avoid excessive writes).
+     */
+    function markSchemaChanged() {
+      saveSchemaToStorage();
+      if (linkedFileHandle && fileWritePermitted) {
+        window.clearTimeout(autoSaveTimer);
+        autoSaveTimer = window.setTimeout(() => {
+          writeSchemaToFile(linkedFileHandle).catch(() => {
+            showBuilderStatus("Auto-save to file failed — use “Save to file…”.");
+          });
+        }, 600);
+      }
+    }
+
+    /* ---- Button handlers -------------------------------------- */
+
+    /** Save the schema to a real local file (or download as fallback). */
+    async function handleSaveToFile() {
+      if (!hasExportableFields()) {
+        showBuilderStatus("Add at least one field before saving.");
+        return;
+      }
+
+      if (supportsFileSystemAccess) {
+        try {
+          let handle = linkedFileHandle;
+          if (!handle) {
+            handle = await window.showSaveFilePicker({
+              suggestedName: "form-schema.json",
+              types: [
+                { description: "JSON schema", accept: { "application/json": [".json"] } },
+              ],
+            });
+          }
+          if (!(await verifyPermission(handle, true))) {
+            showBuilderStatus("Permission to write the file was denied.");
+            return;
+          }
+          linkedFileHandle = handle;
+          fileWritePermitted = true;
+          await writeSchemaToFile(handle);
+          await idbSetHandle(handle);
+          saveSchemaToStorage();
+          showBuilderStatus(`Saved to “${handle.name}” — auto-saves on changes.`);
+        } catch (err) {
+          if (err && err.name !== "AbortError") {
+            showBuilderStatus("Could not save the file.");
+          }
+        }
+      } else {
+        // Fallback: export a downloadable schema file.
+        downloadTextFile("form-schema.json", serializeSchema());
+        saveSchemaToStorage();
+        showBuilderStatus("Downloaded “form-schema.json”. Keep it to reload later.");
+      }
+    }
+
+    /** Load a schema from a local file (or file picker fallback). */
+    async function handleLoadFromFile() {
+      if (supportsFileSystemAccess) {
+        try {
+          const [handle] = await window.showOpenFilePicker({
+            multiple: false,
+            types: [
+              { description: "JSON schema", accept: { "application/json": [".json"] } },
+            ],
+          });
+          if (!(await verifyPermission(handle, true))) {
+            showBuilderStatus("Permission to read the file was denied.");
+            return;
+          }
+          const fields = await readSchemaFromFile(handle);
+          if (!fields || fields.length === 0) {
+            showBuilderStatus("That file does not contain a valid schema.");
+            return;
+          }
+          state.fields = fields;
+          linkedFileHandle = handle;
+          fileWritePermitted = true;
+          await idbSetHandle(handle);
+          saveSchemaToStorage();
+          renderAll();
+          showBuilderStatus(`Loaded schema from “${handle.name}”.`);
+        } catch (err) {
+          if (err && err.name !== "AbortError") {
+            showBuilderStatus("Could not load the file.");
+          }
+        }
+      } else {
+        importFileInput.click();
+      }
+    }
+
+    /** Fallback importer for the hidden <input type="file">. */
+    async function handleImportInputChange() {
+      const file = importFileInput.files && importFileInput.files[0];
+      if (!file) return;
+      try {
+        const fields = parseSchemaJson(await file.text());
+        if (!fields || fields.length === 0) {
+          showBuilderStatus("That file does not contain a valid schema.");
+          return;
+        }
+        state.fields = fields;
+        saveSchemaToStorage();
+        renderAll();
+        showBuilderStatus(`Loaded schema from “${file.name}”.`);
+      } catch {
+        showBuilderStatus("Could not read that file.");
+      } finally {
+        importFileInput.value = "";
+      }
+    }
+
+    /** Discard saved data and restore the example schema. */
+    async function handleResetSchema() {
+      clearSchemaStorage();
+      await idbClearHandle();
+      linkedFileHandle = null;
+      fileWritePermitted = false;
+      seedExampleSchema();
+      renderAll();
+      showBuilderStatus("Schema reset to the example.");
+    }
+
+    /* ============================================================
+       INIT — wire up events and load the schema
        ============================================================ */
 
     document.getElementById("add-field-btn")
       .addEventListener("click", () => addField());
+    document.getElementById("save-file-btn")
+      .addEventListener("click", handleSaveToFile);
+    document.getElementById("load-file-btn")
+      .addEventListener("click", handleLoadFromFile);
+    document.getElementById("reset-schema-btn")
+      .addEventListener("click", handleResetSchema);
+    importFileInput.addEventListener("change", handleImportInputChange);
     document.getElementById("download-btn")
       .addEventListener("click", handleDownload);
     document.getElementById("download-word-btn")
@@ -1019,8 +1360,54 @@
       ];
     }
 
-    seedExampleSchema();
-    renderAll();
+    /**
+     * Load the schema on startup, preferring the most persistent
+     * source: the remembered local file → localStorage cache →
+     * the built-in example.
+     */
+    async function initSchema() {
+      if (supportsFileSystemAccess) {
+        const handle = await idbGetHandle();
+        if (handle) {
+          try {
+            // Only auto-read if permission is still granted; browsers
+            // may reset it to "prompt" between sessions (needs a click).
+            if ((await handle.queryPermission({ mode: "read" })) === "granted") {
+              const fields = await readSchemaFromFile(handle);
+              if (fields && fields.length > 0) {
+                state.fields = fields;
+                linkedFileHandle = handle;
+                fileWritePermitted =
+                  (await handle.queryPermission({ mode: "readwrite" })) === "granted";
+                renderAll();
+                showBuilderStatus(`Loaded schema from “${handle.name}”.`);
+                return;
+              }
+            } else {
+              // Remember the handle so a click can re-grant access.
+              linkedFileHandle = handle;
+            }
+          } catch {
+            /* fall through to cache/example */
+          }
+        }
+      }
+
+      const cached = loadSchemaFromStorage();
+      if (cached && cached.length > 0) {
+        state.fields = cached;
+        renderAll();
+        if (linkedFileHandle) {
+          showBuilderStatus('Loaded local cache. Click “Load from file…” to reconnect your file.');
+        }
+        return;
+      }
+
+      seedExampleSchema();
+      renderAll();
+    }
+
+    initSchema();
   </script>
 </body>
 </html>
