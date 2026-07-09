@@ -1,0 +1,1026 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Web Form to JSON Converter</title>
+  <style>
+    /* ============================================================
+       Design tokens
+       ============================================================ */
+    :root {
+      --color-bg: #f4f6f9;
+      --color-surface: #ffffff;
+      --color-border: #d8dee7;
+      --color-text: #1f2933;
+      --color-text-muted: #647184;
+      --color-primary: #2563eb;
+      --color-primary-hover: #1d4ed8;
+      --color-danger: #dc2626;
+      --color-danger-hover: #b91c1c;
+      --color-success: #16a34a;
+      --color-focus: #93c5fd;
+      --radius: 8px;
+      --shadow: 0 1px 3px rgba(16, 24, 40, 0.08), 0 1px 2px rgba(16, 24, 40, 0.04);
+      --space: 1rem;
+      --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      --font-mono: "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+    }
+
+    /* ============================================================
+       Base / reset
+       ============================================================ */
+    *,
+    *::before,
+    *::after {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      font-family: var(--font-sans);
+      color: var(--color-text);
+      background-color: var(--color-bg);
+      line-height: 1.5;
+    }
+
+    h1,
+    h2 {
+      margin: 0 0 0.25rem;
+      line-height: 1.2;
+    }
+
+    h1 {
+      font-size: 1.6rem;
+    }
+
+    h2 {
+      font-size: 1.15rem;
+    }
+
+    p {
+      margin: 0;
+    }
+
+    /* ============================================================
+       Layout
+       ============================================================ */
+    .page {
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 2rem 1.25rem 4rem;
+    }
+
+    .page__header {
+      margin-bottom: 2rem;
+    }
+
+    .page__subtitle {
+      color: var(--color-text-muted);
+      font-size: 0.95rem;
+    }
+
+    .grid {
+      display: grid;
+      gap: 1.5rem;
+    }
+
+    @media (min-width: 820px) {
+      .grid {
+        grid-template-columns: 1fr 1fr;
+        align-items: start;
+      }
+    }
+
+    .card {
+      background-color: var(--color-surface);
+      border: 1px solid var(--color-border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      padding: 1.5rem;
+    }
+
+    .card__header {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 1rem;
+      margin-bottom: 1rem;
+      flex-wrap: wrap;
+    }
+
+    .card__hint {
+      color: var(--color-text-muted);
+      font-size: 0.85rem;
+    }
+
+    /* ============================================================
+       Form controls
+       ============================================================ */
+    label {
+      display: block;
+      font-size: 0.85rem;
+      font-weight: 600;
+      margin-bottom: 0.35rem;
+      color: var(--color-text);
+    }
+
+    input[type="text"],
+    input[type="number"],
+    input[type="date"],
+    select {
+      width: 100%;
+      padding: 0.55rem 0.65rem;
+      font-size: 0.95rem;
+      font-family: inherit;
+      color: var(--color-text);
+      background-color: var(--color-surface);
+      border: 1px solid var(--color-border);
+      border-radius: 6px;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    input:focus-visible,
+    select:focus-visible,
+    button:focus-visible {
+      outline: none;
+      border-color: var(--color-primary);
+      box-shadow: 0 0 0 3px var(--color-focus);
+    }
+
+    /* Accessible custom checkbox sizing */
+    input[type="checkbox"] {
+      width: 1.15rem;
+      height: 1.15rem;
+      accent-color: var(--color-primary);
+      cursor: pointer;
+    }
+
+    /* ============================================================
+       Buttons
+       ============================================================ */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.4rem;
+      padding: 0.55rem 1rem;
+      font-size: 0.9rem;
+      font-family: inherit;
+      font-weight: 600;
+      color: #fff;
+      background-color: var(--color-primary);
+      border: 1px solid transparent;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: background-color 0.15s ease;
+    }
+
+    .btn:hover {
+      background-color: var(--color-primary-hover);
+    }
+
+    .btn--full {
+      width: 100%;
+    }
+
+    .btn--success {
+      background-color: var(--color-success);
+    }
+
+    .btn--success:hover {
+      background-color: #15803d;
+    }
+
+    .btn--ghost {
+      color: var(--color-danger);
+      background-color: transparent;
+      border-color: var(--color-border);
+    }
+
+    .btn--ghost:hover {
+      background-color: #fef2f2;
+      border-color: var(--color-danger);
+    }
+
+    .btn--icon {
+      padding: 0.4rem 0.6rem;
+      font-size: 0.8rem;
+    }
+
+    /* ============================================================
+       Schema builder rows
+       ============================================================ */
+    .builder-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr 0.9fr auto;
+      gap: 0.65rem;
+      align-items: end;
+      padding: 0.75rem 0;
+      border-top: 1px dashed var(--color-border);
+    }
+
+    .builder-row:first-of-type {
+      border-top: none;
+    }
+
+    .builder-row .field {
+      min-width: 0;
+    }
+
+    @media (max-width: 520px) {
+      .builder-row {
+        grid-template-columns: 1fr 1fr;
+      }
+      .builder-row .field--type {
+        grid-column: 1 / 2;
+      }
+      .builder-row .field--action {
+        grid-column: 2 / 3;
+        justify-self: end;
+      }
+    }
+
+    /* ============================================================
+       Rendered dynamic form
+       ============================================================ */
+    .rendered-field {
+      margin-bottom: 1.1rem;
+    }
+
+    .rendered-field--boolean {
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+    }
+
+    .rendered-field--boolean label {
+      margin-bottom: 0;
+    }
+
+    /* --- Nested schema groups (object fields) --- */
+    .nested-group {
+      margin: 0 0 0.25rem 0.85rem;
+      padding-left: 0.85rem;
+      border-left: 2px solid var(--color-border);
+    }
+
+    .btn--nested {
+      margin-top: 0.5rem;
+      color: var(--color-primary);
+      background-color: transparent;
+      border-color: var(--color-border);
+    }
+
+    .btn--nested:hover {
+      background-color: #eff6ff;
+      border-color: var(--color-primary);
+    }
+
+    /* --- Rendered nested object as a fieldset group --- */
+    .form-group {
+      border: 1px solid var(--color-border);
+      border-radius: 6px;
+      padding: 0.85rem 1rem 0.25rem;
+      margin: 0 0 1.1rem;
+    }
+
+    .form-group > legend {
+      font-size: 0.9rem;
+      font-weight: 700;
+      padding: 0 0.4rem;
+      color: var(--color-text);
+    }
+
+    .form-group .form-group {
+      margin-top: 0.5rem;
+    }
+
+    .empty-state {
+      color: var(--color-text-muted);
+      font-size: 0.9rem;
+      font-style: italic;
+      padding: 1rem 0;
+    }
+
+    /* ============================================================
+       JSON preview
+       ============================================================ */
+    .preview {
+      margin-top: 1.25rem;
+    }
+
+    pre {
+      margin: 0;
+      padding: 1rem;
+      background-color: #0f172a;
+      color: #e2e8f0;
+      border-radius: 6px;
+      font-family: var(--font-mono);
+      font-size: 0.82rem;
+      overflow-x: auto;
+      max-height: 320px;
+    }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.75rem;
+      margin-top: 1.25rem;
+    }
+
+    .toolbar .btn {
+      flex: 1 1 auto;
+    }
+
+    /* Visually-hidden but screen-reader accessible */
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
+
+    .status {
+      margin-top: 0.75rem;
+      font-size: 0.85rem;
+      color: var(--color-success);
+      min-height: 1.2rem;
+    }
+  </style>
+</head>
+<body>
+  <main class="page">
+    <header class="page__header">
+      <h1>Web Form to JSON Converter</h1>
+      <p class="page__subtitle">
+        Design a form schema, fill in the values, and export clean JSON — entirely in your browser.
+      </p>
+    </header>
+
+    <div class="grid">
+      <!-- ==================================================
+           Panel 1: Schema Builder
+           ================================================== -->
+      <section class="card" aria-labelledby="builder-heading">
+        <div class="card__header">
+          <div>
+            <h2 id="builder-heading">1. Build your schema</h2>
+            <span class="card__hint">Define the fields your form should contain.</span>
+          </div>
+        </div>
+
+        <!-- Rows for each schema field are injected here -->
+        <div id="schema-rows" role="list"></div>
+
+        <button id="add-field-btn" type="button" class="btn btn--full" style="margin-top: 1rem;">
+          + Add field
+        </button>
+      </section>
+
+      <!-- ==================================================
+           Panel 2: Generated Form + Output
+           ================================================== -->
+      <section class="card" aria-labelledby="form-heading">
+        <div class="card__header">
+          <div>
+            <h2 id="form-heading">2. Fill in the form</h2>
+            <span class="card__hint">Inputs render automatically from your schema.</span>
+          </div>
+        </div>
+
+        <!-- Live-rendered form is injected here -->
+        <form id="dynamic-form" novalidate></form>
+
+        <div class="preview">
+          <h2 id="preview-heading">3. JSON preview</h2>
+          <pre id="json-preview" aria-labelledby="preview-heading" tabindex="0">{}</pre>
+        </div>
+
+        <div class="toolbar">
+          <button id="download-btn" type="button" class="btn btn--success">
+            Generate &amp; download JSON
+          </button>
+          <button id="download-word-btn" type="button" class="btn">
+            Download as Word
+          </button>
+          <button id="copy-btn" type="button" class="btn">
+            Copy to clipboard
+          </button>
+        </div>
+
+        <p id="status" class="status" role="status" aria-live="polite"></p>
+      </section>
+    </div>
+  </main>
+
+  <script>
+    "use strict";
+
+    /* ============================================================
+       Web Form to JSON Converter
+       ------------------------------------------------------------
+       Architecture overview:
+       - state              : single source of truth (the schema).
+       - Schema module      : add / update / remove field definitions.
+       - Render module      : turns state into DOM (builder + form).
+       - Data module        : collects input values into a JS object.
+       - Download module    : serializes + triggers a file download.
+
+       UI rendering logic and data/download logic are kept in
+       separate function groups so each can evolve independently.
+       ============================================================ */
+
+    /* ------------------------------------------------------------
+       Supported data types (extend this list to add more types).
+       Each entry maps a type key to its display label and the
+       HTML input type used when rendering the form.
+
+       The special "object" type has no input of its own; instead it
+       groups nested child fields into a nested JSON structure.
+       ------------------------------------------------------------ */
+    const FIELD_TYPES = {
+      string:  { label: "Text / String",    inputType: "text" },
+      number:  { label: "Number",           inputType: "number" },
+      boolean: { label: "Boolean / Toggle", inputType: "checkbox" },
+      date:    { label: "Date",             inputType: "date" },
+      object:  { label: "Object / Group",   inputType: null },
+    };
+
+    /* ------------------------------------------------------------
+       Application state: an ordered *tree* of field definitions.
+       Each field: { id, key, label, type, children }
+       `children` only holds nested fields when type === "object".
+       `id` is an internal stable identifier (not exported).
+       ------------------------------------------------------------ */
+    const state = {
+      fields: [],
+    };
+
+    /** Generate a unique, collision-resistant internal id. */
+    function createId() {
+      return "f_" + Math.random().toString(36).slice(2, 10);
+    }
+
+    /** Create a field definition with sensible defaults. */
+    function createField(overrides = {}) {
+      return {
+        id: createId(),
+        key: "",
+        label: "",
+        type: "string",
+        children: [],
+        ...overrides,
+      };
+    }
+
+    /* ============================================================
+       SCHEMA MODULE — mutate the (possibly nested) schema tree
+       ============================================================ */
+
+    /** Recursively locate a field by id anywhere in the tree. */
+    function findField(id, fields = state.fields) {
+      for (const field of fields) {
+        if (field.id === id) return field;
+        const found = findField(id, field.children);
+        if (found) return found;
+      }
+      return null;
+    }
+
+    /**
+     * Add a new blank field. When `parentId` is provided the field
+     * is nested inside that parent group; otherwise it is top-level.
+     * @param {string|null} parentId id of the parent object field
+     */
+    function addField(parentId = null) {
+      const parent = parentId ? findField(parentId) : null;
+      const collection = parent ? parent.children : state.fields;
+      collection.push(createField());
+      renderAll();
+    }
+
+    /** Recursively remove a field by id (no re-render). */
+    function removeFieldById(id, fields = state.fields) {
+      const index = fields.findIndex((field) => field.id === id);
+      if (index !== -1) {
+        fields.splice(index, 1);
+        return true;
+      }
+      return fields.some((field) => removeFieldById(id, field.children));
+    }
+
+    /** Remove a field definition by its internal id, then re-render. */
+    function removeField(id) {
+      removeFieldById(id);
+      renderAll();
+    }
+
+    /**
+     * Update a single property of a field definition.
+     * @param {string} id       internal field id
+     * @param {string} property "key" | "label" | "type"
+     * @param {string} value    new value
+     */
+    function updateField(id, property, value) {
+      const field = findField(id);
+      if (!field) return;
+      field[property] = value;
+      // Switching to/from an object type changes the builder layout
+      // (nested rows appear/disappear), so rebuild everything then.
+      if (property === "type") {
+        renderAll();
+      } else {
+        // Otherwise re-render only the live form (the builder input
+        // keeps focus while the user is typing a key or label).
+        renderForm();
+        updateJsonPreview();
+      }
+    }
+
+    /* ============================================================
+       RENDER MODULE — build DOM from state (UI logic only)
+       ============================================================ */
+
+    const schemaRowsEl = document.getElementById("schema-rows");
+    const dynamicFormEl = document.getElementById("dynamic-form");
+    const jsonPreviewEl = document.getElementById("json-preview");
+    const statusEl = document.getElementById("status");
+
+    /** Build the <select> of available data types for a field. */
+    function buildTypeSelect(field) {
+      const select = document.createElement("select");
+      select.setAttribute("aria-label", "Data type");
+
+      Object.entries(FIELD_TYPES).forEach(([typeKey, meta]) => {
+        const option = document.createElement("option");
+        option.value = typeKey;
+        option.textContent = meta.label;
+        if (typeKey === field.type) option.selected = true;
+        select.appendChild(option);
+      });
+
+      select.addEventListener("change", (e) =>
+        updateField(field.id, "type", e.target.value)
+      );
+      return select;
+    }
+
+    /** Render one editable row in the schema builder. */
+    function renderSchemaRow(field) {
+      const row = document.createElement("div");
+      row.className = "builder-row";
+      row.setAttribute("role", "listitem");
+
+      /* --- Field key (JSON key) --- */
+      const keyWrap = document.createElement("div");
+      keyWrap.className = "field field--key";
+      const keyLabel = document.createElement("label");
+      keyLabel.textContent = "Field key";
+      keyLabel.htmlFor = field.id + "-key";
+      const keyInput = document.createElement("input");
+      keyInput.type = "text";
+      keyInput.id = field.id + "-key";
+      keyInput.placeholder = "e.g. firstName";
+      keyInput.value = field.key;
+      keyInput.addEventListener("input", (e) =>
+        updateField(field.id, "key", e.target.value)
+      );
+      keyWrap.append(keyLabel, keyInput);
+
+      /* --- Label text --- */
+      const labelWrap = document.createElement("div");
+      labelWrap.className = "field field--label";
+      const labelLabel = document.createElement("label");
+      labelLabel.textContent = "Label";
+      labelLabel.htmlFor = field.id + "-label";
+      const labelInput = document.createElement("input");
+      labelInput.type = "text";
+      labelInput.id = field.id + "-label";
+      labelInput.placeholder = "e.g. First name";
+      labelInput.value = field.label;
+      labelInput.addEventListener("input", (e) =>
+        updateField(field.id, "label", e.target.value)
+      );
+      labelWrap.append(labelLabel, labelInput);
+
+      /* --- Data type --- */
+      const typeWrap = document.createElement("div");
+      typeWrap.className = "field field--type";
+      const typeLabel = document.createElement("label");
+      typeLabel.textContent = "Type";
+      typeWrap.appendChild(typeLabel);
+      typeWrap.appendChild(buildTypeSelect(field));
+
+      /* --- Remove button --- */
+      const actionWrap = document.createElement("div");
+      actionWrap.className = "field field--action";
+      const removeBtn = document.createElement("button");
+      removeBtn.type = "button";
+      removeBtn.className = "btn btn--ghost btn--icon";
+      removeBtn.textContent = "Remove";
+      removeBtn.setAttribute(
+        "aria-label",
+        "Remove field " + (field.key || field.label || "")
+      );
+      removeBtn.addEventListener("click", () => removeField(field.id));
+      actionWrap.appendChild(removeBtn);
+
+      row.append(keyWrap, labelWrap, typeWrap, actionWrap);
+      return row;
+    }
+
+    /** Recursively render schema rows, nesting object children. */
+    function renderSchemaFields(fields, container) {
+      fields.forEach((field) => {
+        container.appendChild(renderSchemaRow(field));
+
+        // Object fields get an indented area for their children plus
+        // a button to append a new nested field to this group.
+        if (field.type === "object") {
+          const group = document.createElement("div");
+          group.className = "nested-group";
+
+          renderSchemaFields(field.children, group);
+
+          const addNestedBtn = document.createElement("button");
+          addNestedBtn.type = "button";
+          addNestedBtn.className = "btn btn--full btn--nested";
+          addNestedBtn.textContent = "+ Add nested field";
+          addNestedBtn.addEventListener("click", () => addField(field.id));
+          group.appendChild(addNestedBtn);
+
+          container.appendChild(group);
+        }
+      });
+    }
+
+    /** Render the full schema builder from state. */
+    function renderSchemaBuilder() {
+      schemaRowsEl.innerHTML = "";
+      if (state.fields.length === 0) {
+        const empty = document.createElement("p");
+        empty.className = "empty-state";
+        empty.textContent = "No fields yet. Click “Add field” to begin.";
+        schemaRowsEl.appendChild(empty);
+        return;
+      }
+      renderSchemaFields(state.fields, schemaRowsEl);
+    }
+
+    /** A field is renderable/exportable once it has a JSON key. */
+    function isRenderable(field) {
+      return field.key.trim() !== "";
+    }
+
+    /**
+     * Snapshot current input values keyed by their stable field id.
+     * Because ids survive re-renders, this preserves user input even
+     * as the schema changes around it.
+     * @returns {Object<string, (string|boolean)>}
+     */
+    function snapshotFormValues() {
+      const snapshot = {};
+      dynamicFormEl.querySelectorAll("input[data-field-id]").forEach((input) => {
+        snapshot[input.dataset.fieldId] =
+          input.type === "checkbox" ? input.checked : input.value;
+      });
+      return snapshot;
+    }
+
+    /** Recursively render form controls, grouping object fields. */
+    function renderFormFields(fields, snapshot, target) {
+      fields.forEach((field) => {
+        if (!isRenderable(field)) return;
+        if (field.type === "object") {
+          target.appendChild(renderObjectGroup(field, snapshot));
+        } else {
+          target.appendChild(renderInputForField(field, snapshot[field.id]));
+        }
+      });
+    }
+
+    /** Render a nested object field as a labelled <fieldset> group. */
+    function renderObjectGroup(field, snapshot) {
+      const fieldset = document.createElement("fieldset");
+      fieldset.className = "form-group";
+
+      const legend = document.createElement("legend");
+      legend.textContent = field.label.trim() || field.key.trim();
+      fieldset.appendChild(legend);
+
+      const renderableChildren = field.children.filter(isRenderable);
+      if (renderableChildren.length === 0) {
+        const empty = document.createElement("p");
+        empty.className = "empty-state";
+        empty.textContent = "Add nested fields with a key to this group.";
+        fieldset.appendChild(empty);
+      } else {
+        renderFormFields(field.children, snapshot, fieldset);
+      }
+      return fieldset;
+    }
+
+    /**
+     * Render the live input form from the schema.
+     * Existing user-entered values are preserved across re-renders
+     * via a snapshot keyed by each field's stable id.
+     */
+    function renderForm() {
+      const snapshot = snapshotFormValues();
+      dynamicFormEl.innerHTML = "";
+
+      const renderable = state.fields.filter(isRenderable);
+      if (renderable.length === 0) {
+        const empty = document.createElement("p");
+        empty.className = "empty-state";
+        empty.textContent =
+          "Add at least one field with a key to render the form.";
+        dynamicFormEl.appendChild(empty);
+        return;
+      }
+
+      renderFormFields(state.fields, snapshot, dynamicFormEl);
+    }
+
+    /**
+     * Create the labelled input element for a single (leaf) field.
+     * @param {object} field         schema field definition
+     * @param {*}      previousValue value to restore (optional)
+     */
+    function renderInputForField(field, previousValue) {
+      const meta = FIELD_TYPES[field.type] || FIELD_TYPES.string;
+      const inputId = "input-" + field.id;
+
+      const wrapper = document.createElement("div");
+      wrapper.className =
+        "rendered-field" +
+        (field.type === "boolean" ? " rendered-field--boolean" : "");
+
+      const input = document.createElement("input");
+      input.type = meta.inputType || "text";
+      input.id = inputId;
+      // Stable id link lets us read/restore values regardless of key.
+      input.dataset.fieldId = field.id;
+
+      const labelEl = document.createElement("label");
+      labelEl.htmlFor = inputId;
+      labelEl.textContent = field.label.trim() || field.key.trim();
+
+      // Restore previously entered value where possible.
+      if (field.type === "boolean") {
+        input.checked = Boolean(previousValue);
+      } else if (previousValue !== undefined && previousValue !== null) {
+        input.value = previousValue;
+      }
+
+      // Any input change refreshes the JSON preview in real time.
+      input.addEventListener("input", updateJsonPreview);
+      input.addEventListener("change", updateJsonPreview);
+
+      // Boolean renders the input before its label for a toggle layout.
+      if (field.type === "boolean") {
+        wrapper.append(input, labelEl);
+      } else {
+        wrapper.append(labelEl, input);
+      }
+      return wrapper;
+    }
+
+    /** Re-render everything that depends on the schema. */
+    function renderAll() {
+      renderSchemaBuilder();
+      renderForm();
+      updateJsonPreview();
+    }
+
+    /* ============================================================
+       DATA MODULE — read values out of the form (data logic only)
+       ============================================================ */
+
+    /** Read and type-coerce the value of a single leaf input. */
+    function readInputValue(field) {
+      const input = document.getElementById("input-" + field.id);
+      if (!input) {
+        // Field defined but not yet rendered (e.g. missing key).
+        if (field.type === "number") return null;
+        if (field.type === "boolean") return false;
+        return "";
+      }
+      switch (field.type) {
+        case "number":
+          // Empty stays null; otherwise convert to a real number.
+          return input.value === "" ? null : Number(input.value);
+        case "boolean":
+          return input.checked;
+        case "date":
+        case "string":
+        default:
+          return input.value;
+      }
+    }
+
+    /**
+     * Compute the value for a single field, recursing into groups.
+     * An object field becomes an array of single-key objects, e.g.
+     *   { "Policyholder": [ { "Min Entry Age": "18" },
+     *                        { "Max Entry Age": "99" } ] }
+     * which matches the requested nested JSON shape.
+     */
+    function buildFieldValue(field) {
+      if (field.type === "object") {
+        return field.children
+          .filter(isRenderable)
+          .map((child) => ({ [child.key.trim()]: buildFieldValue(child) }));
+      }
+      return readInputValue(field);
+    }
+
+    /**
+     * Collect all current form values into a plain (nested) object,
+     * keyed by each field's JSON key.
+     * @returns {Object<string, *>}
+     */
+    function buildDataObject(fields = state.fields) {
+      const data = {};
+      fields.forEach((field) => {
+        if (!isRenderable(field)) return;
+        data[field.key.trim()] = buildFieldValue(field);
+      });
+      return data;
+    }
+
+    /** Serialize the collected data to a pretty-printed JSON string. */
+    function buildJsonString() {
+      return JSON.stringify(buildDataObject(), null, 2);
+    }
+
+    /** True when at least one top-level field has a usable key. */
+    function hasExportableFields() {
+      return state.fields.some(isRenderable);
+    }
+
+    /** Refresh the on-screen JSON preview. */
+    function updateJsonPreview() {
+      jsonPreviewEl.textContent = buildJsonString();
+    }
+
+    /* ============================================================
+       DOWNLOAD MODULE — file export (kept separate from UI/data)
+       ============================================================ */
+
+    /**
+     * Trigger a browser download of the given text content.
+     * Uses the native Blob + URL.createObjectURL APIs — no backend.
+     * @param {string} filename  suggested file name
+     * @param {string} text      file contents
+     * @param {string} mimeType  MIME type (default JSON)
+     */
+    function downloadTextFile(filename, text, mimeType = "application/json") {
+      const blob = new Blob([text], { type: mimeType });
+      const url = URL.createObjectURL(blob);
+
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = filename;
+      document.body.appendChild(anchor);
+      anchor.click();
+
+      // Clean up the object URL and temporary anchor.
+      document.body.removeChild(anchor);
+      URL.revokeObjectURL(url);
+    }
+
+    /** Escape a string for safe insertion into generated HTML. */
+    function escapeHtml(text) {
+      return String(text).replace(/[&<>"']/g, (ch) => ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#39;",
+      }[ch]));
+    }
+
+    /**
+     * Convert a (possibly nested) data value into a readable HTML
+     * bullet list for the Word document. Recurses through objects
+     * and arrays so nested groups render as indented sub-lists.
+     */
+    function dataToHtml(value) {
+      if (Array.isArray(value)) {
+        const items = value.map((item) => `<li>${dataToHtml(item)}</li>`).join("");
+        return `<ul>${items}</ul>`;
+      }
+      if (value !== null && typeof value === "object") {
+        const rows = Object.entries(value)
+          .map(
+            ([key, val]) =>
+              `<li><strong>${escapeHtml(key)}:</strong> ${dataToHtml(val)}</li>`
+          )
+          .join("");
+        return `<ul>${rows}</ul>`;
+      }
+      return escapeHtml(String(value));
+    }
+
+    /**
+     * Trigger a browser download of a Word-compatible .doc file.
+     * Uses the classic HTML-based Word document format so no external
+     * libraries are required — Word opens it natively.
+     * @param {string} filename suggested file name
+     * @param {string} bodyHtml HTML for the document <body>
+     */
+    function downloadWordFile(filename, bodyHtml) {
+      const docHtml =
+        "<!DOCTYPE html>" +
+        "<html xmlns:o='urn:schemas-microsoft-com:office:office' " +
+        "xmlns:w='urn:schemas-microsoft-com:office:word' " +
+        "xmlns='http://www.w3.org/TR/REC-html40'>" +
+        "<head><meta charset='utf-8'><title>Form Data</title></head>" +
+        "<body>" + bodyHtml + "</body></html>";
+      downloadTextFile(filename, docHtml, "application/msword");
+    }
+
+    /** Show a transient status message to the user. */
+    function showStatus(message) {
+      statusEl.textContent = message;
+      window.clearTimeout(showStatus._timer);
+      showStatus._timer = window.setTimeout(() => {
+        statusEl.textContent = "";
+      }, 3000);
+    }
+
+    /** Handler: generate JSON and download it as form_data.json. */
+    function handleDownload() {
+      if (!hasExportableFields()) {
+        showStatus("Add at least one field before exporting.");
+        return;
+      }
+      downloadTextFile("form_data.json", buildJsonString());
+      showStatus("Downloaded form_data.json");
+    }
+
+    /** Handler: generate a Word document and download it as .doc. */
+    function handleDownloadWord() {
+      if (!hasExportableFields()) {
+        showStatus("Add at least one field before exporting.");
+        return;
+      }
+      const body = "<h1>Form Data</h1>" + dataToHtml(buildDataObject());
+      downloadWordFile("form_data.doc", body);
+      showStatus("Downloaded form_data.doc");
+    }
+
+    /** Handler: copy the current JSON to the clipboard. */
+    async function handleCopy() {
+      try {
+        await navigator.clipboard.writeText(buildJsonString());
+        showStatus("Copied JSON to clipboard.");
+      } catch {
+        showStatus("Clipboard unavailable in this context.");
+      }
+    }
+
+    /* ============================================================
+       INIT — wire up events and seed an example schema
+       ============================================================ */
+
+    document.getElementById("add-field-btn")
+      .addEventListener("click", () => addField());
+    document.getElementById("download-btn")
+      .addEventListener("click", handleDownload);
+    document.getElementById("download-word-btn")
+      .addEventListener("click", handleDownloadWord);
+    document.getElementById("copy-btn")
+      .addEventListener("click", handleCopy);
+
+    /** Seed example fields (incl. a nested group) so the tool is usable at first load. */
+    function seedExampleSchema() {
+      state.fields = [
+        createField({ key: "fullName", label: "Full name", type: "string" }),
+        createField({ key: "age", label: "Age", type: "number" }),
+        createField({ key: "subscribed", label: "Subscribed to newsletter", type: "boolean" }),
+        createField({ key: "signupDate", label: "Signup date", type: "date" }),
+        createField({
+          key: "Policyholder",
+          label: "Policyholder",
+          type: "object",
+          children: [
+            createField({ key: "Min Entry Age", label: "Min entry age", type: "number" }),
+            createField({ key: "Max Entry Age", label: "Max entry age", type: "number" }),
+          ],
+        }),
+      ];
+    }
+
+    seedExampleSchema();
+    renderAll();
+  </script>
+</body>
+</html>
