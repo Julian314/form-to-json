@@ -220,6 +220,23 @@
       flex: 1 1 auto;
     }
 
+    /* Template buttons (e.g. “+ Add product”), rendered from the
+       SCHEMA_TEMPLATES registry. Same layout as the add-field button. */
+    .template-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.75rem;
+      margin-top: 0.75rem;
+    }
+
+    .template-actions:empty {
+      margin-top: 0;
+    }
+
+    .template-actions .btn {
+      flex: 1 1 auto;
+    }
+
     /* ============================================================
        Schema builder rows
        ============================================================ */
@@ -393,6 +410,11 @@
         <button id="add-field-btn" type="button" class="btn btn--full" style="margin-top: 1rem;">
           + Add field
         </button>
+
+        <!-- Template buttons (e.g. “+ Add product”) are generated from the
+             SCHEMA_TEMPLATES registry, so registering a new template in JS
+             automatically adds a button here — no markup changes needed. -->
+        <div id="template-actions" class="template-actions"></div>
 
         <div class="builder-actions">
           <button id="save-file-btn" type="button" class="btn btn--full">
@@ -574,6 +596,176 @@
         updateJsonPreview();
       }
       markSchemaChanged();
+    }
+
+    /* ============================================================
+       TEMPLATE MODULE — reusable schema presets (e.g. "Product")
+       ------------------------------------------------------------
+       A template is a plain, JSON-like description of a field tree.
+       This keeps preset definitions declarative and easy to author:
+       just describe keys/types (and nested children) — the converter
+       below turns them into real internal fields with fresh ids.
+
+       To add a new preset (e.g. "Policy", "Reinsurance"), define its
+       node list and register it in SCHEMA_TEMPLATES. A matching
+       "+ Add <label>" button then appears automatically.
+
+       Template node shape: { key, type, label?, children? }
+       ------------------------------------------------------------ */
+
+    /**
+     * Derive a human-friendly label from a raw key.
+     * Splits camelCase, and treats "_" and "/" as word separators,
+     * so "ProductName" → "Product Name" and "Base/Rider" → "Base Rider".
+     */
+    function humanizeKey(key) {
+      return String(key)
+        .replace(/([a-z0-9])([A-Z])/g, "$1 $2") // camelCase → spaced
+        .replace(/[_/]+/g, " ")                  // separators → space
+        .replace(/\s+/g, " ")
+        .trim()
+        .replace(/^\w/, (ch) => ch.toUpperCase());
+    }
+
+    /**
+     * Convert one template node into a real internal field (recursively).
+     * Reuses createField so template fields are indistinguishable from
+     * hand-built ones — they get fresh ids and are fully editable.
+     */
+    function createFieldFromTemplate(node) {
+      const type = FIELD_TYPES[node.type] ? node.type : "string";
+      return createField({
+        key: node.key,
+        label: node.label || humanizeKey(node.key),
+        type,
+        children: Array.isArray(node.children)
+          ? node.children.map(createFieldFromTemplate)
+          : [],
+      });
+    }
+
+    /**
+     * The Product preset, transcribed from the provided product JSON.
+     *
+     * Design note: the app has no dedicated "array of objects" editor,
+     * but an object-type field already SERIALIZES to an array of
+     * single-key objects (see buildFieldValue). So each "age/benefit"
+     * grouping (e.g. PolicyholderEntryAge → [{MinEntryAge},{MaxEntryAge}])
+     * is modelled as a nested object group. This reproduces the exact
+     * requested JSON shape while remaining fully editable via the
+     * existing schema builder (add/remove/rename nested fields freely).
+     */
+    const PRODUCT_TEMPLATE = [
+      { key: "ProductName", type: "string" },
+      { key: "ProductType", type: "string" },
+      { key: "DistributionChannel", type: "string" },
+      { key: "Base/Rider", type: "string", label: "Base / Rider" },
+      {
+        key: "PolicyholderEntryAge",
+        type: "object",
+        children: [
+          { key: "MinEntryAge", type: "number" },
+          { key: "MaxEntryAge", type: "number" },
+        ],
+      },
+      {
+        key: "InsuredEntryAge",
+        type: "object",
+        children: [
+          { key: "MinEntryAge", type: "number" },
+          { key: "MaxEntryAge", type: "number" },
+        ],
+      },
+      { key: "ExpectedLaunchDate", type: "date" },
+      { key: "PolicyholderPremiumTerm", type: "number" },
+      { key: "CoverageTerm", type: "number" },
+      {
+        key: "Benefit",
+        type: "object",
+        children: [
+          // Not every product has every benefit — these stay removable/editable.
+          { key: "DeathBenefit", type: "string" },
+          { key: "MaturityBenefit", type: "string" },
+        ],
+      },
+      {
+        key: "UnderwritingType",
+        type: "object",
+        children: [
+          { key: "BTN", type: "string" },
+          { key: "Agency", type: "string" },
+          { key: "Digital", type: "string" },
+        ],
+      },
+    ];
+
+    /**
+     * Registry of available templates. Each entry becomes a
+     * "+ Add <label>" button and can be instantiated independently.
+     *   rootKey  — base JSON key for the generated top-level group
+     *   fields   — declarative template node list (converted on use)
+     */
+    const SCHEMA_TEMPLATES = {
+      product: {
+        id: "product",
+        label: "Product",
+        rootKey: "Product",
+        fields: PRODUCT_TEMPLATE,
+      },
+    };
+
+    /**
+     * Produce a top-level key that does not collide with existing ones.
+     * Enables multiple products: "Product", "Product2", "Product3"…
+     */
+    function makeUniqueTopLevelKey(baseKey) {
+      const existing = new Set(state.fields.map((field) => field.key.trim()));
+      if (!existing.has(baseKey)) return baseKey;
+      let suffix = 2;
+      while (existing.has(baseKey + suffix)) suffix += 1;
+      return baseKey + suffix;
+    }
+
+    /**
+     * Instantiate a template as a single top-level object group.
+     *
+     * Design choice: each product is its own top-level group (rather
+     * than nesting many products under one parent). This keeps the
+     * generated JSON clean, lets users add unlimited products, and
+     * makes each product independently removable/editable — all with
+     * the schema model the app already supports.
+     */
+    function instantiateTemplate(template) {
+      const uniqueKey = makeUniqueTopLevelKey(template.rootKey);
+      return createField({
+        key: uniqueKey,
+        label: humanizeKey(uniqueKey),
+        type: "object",
+        children: template.fields.map(createFieldFromTemplate),
+      });
+    }
+
+    /** Add a template's generated group to the schema, then re-render. */
+    function addTemplate(templateId) {
+      const template = SCHEMA_TEMPLATES[templateId];
+      if (!template) return;
+      state.fields.push(instantiateTemplate(template));
+      renderAll();
+      markSchemaChanged();
+    }
+
+    /** Render one "+ Add <label>" button per registered template. */
+    function renderTemplateButtons() {
+      const container = document.getElementById("template-actions");
+      container.innerHTML = "";
+      Object.values(SCHEMA_TEMPLATES).forEach((template) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "btn btn--full";
+        button.textContent = "+ Add " + template.label;
+        button.addEventListener("click", () => addTemplate(template.id));
+        container.appendChild(button);
+      });
     }
 
     /* ============================================================
@@ -1340,6 +1532,10 @@
       .addEventListener("click", handleDownloadWord);
     document.getElementById("copy-btn")
       .addEventListener("click", handleCopy);
+
+    // Build the template buttons (e.g. "+ Add product") from the
+    // SCHEMA_TEMPLATES registry so new templates need no extra wiring.
+    renderTemplateButtons();
 
     /** Seed example fields (incl. a nested group) so the tool is usable at first load. */
     function seedExampleSchema() {
