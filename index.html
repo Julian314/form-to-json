@@ -98,6 +98,9 @@
       border-radius: var(--radius);
       box-shadow: var(--shadow);
       padding: 1.5rem;
+      /* Allow the card to shrink inside the CSS grid so wide content
+         (long field values) can wrap instead of stretching the page. */
+      min-width: 0;
     }
 
     .card__header {
@@ -128,8 +131,13 @@
     input[type="text"],
     input[type="number"],
     input[type="date"],
+    textarea,
     select {
       width: 100%;
+      /* min/max-width let controls shrink with their container instead
+         of forcing the card (and page) to grow for long values. */
+      min-width: 0;
+      max-width: 100%;
       padding: 0.55rem 0.65rem;
       font-size: 0.95rem;
       font-family: inherit;
@@ -140,8 +148,19 @@
       transition: border-color 0.15s ease, box-shadow 0.15s ease;
     }
 
+    /* Free-text fields grow with their content (see autoSizeTextarea)
+       and wrap long input instead of overflowing the layout. */
+    textarea {
+      display: block;
+      resize: vertical;
+      line-height: 1.4;
+      overflow-wrap: break-word;
+      overflow-y: hidden;
+    }
+
     input:focus-visible,
     select:focus-visible,
+    textarea:focus-visible,
     button:focus-visible {
       outline: none;
       border-color: var(--color-primary);
@@ -911,9 +930,10 @@
      */
     function snapshotFormValues() {
       const snapshot = {};
-      dynamicFormEl.querySelectorAll("input[data-field-id]").forEach((input) => {
-        snapshot[input.dataset.fieldId] =
-          input.type === "checkbox" ? input.checked : input.value;
+      // Match both <input> and <textarea> controls by their stable id.
+      dynamicFormEl.querySelectorAll("[data-field-id]").forEach((control) => {
+        snapshot[control.dataset.fieldId] =
+          control.type === "checkbox" ? control.checked : control.value;
       });
       return snapshot;
     }
@@ -971,6 +991,39 @@
       }
 
       renderFormFields(state.fields, snapshot, dynamicFormEl);
+
+      // Size auto-growing text areas now that they are in the DOM
+      // (scrollHeight is only meaningful once the element is rendered).
+      dynamicFormEl
+        .querySelectorAll("textarea[data-field-id]")
+        .forEach(autoSizeTextarea);
+    }
+
+    /**
+     * Resize an auto-growing textarea to fit its content, so long
+     * free-text values wrap and stay fully visible instead of
+     * scrolling internally or stretching the surrounding layout.
+     */
+    function autoSizeTextarea(textarea) {
+      textarea.style.height = "auto";
+      textarea.style.height = textarea.scrollHeight + "px";
+    }
+
+    /**
+     * Create the raw form control for a field's type. Free-text
+     * strings use an auto-growing <textarea>; every other type uses a
+     * single-line <input> of the mapped input type.
+     */
+    function createFieldControl(field) {
+      const meta = FIELD_TYPES[field.type] || FIELD_TYPES.string;
+      if (field.type === "string") {
+        const textarea = document.createElement("textarea");
+        textarea.rows = 1;
+        return textarea;
+      }
+      const input = document.createElement("input");
+      input.type = meta.inputType || "text";
+      return input;
     }
 
     /**
@@ -979,7 +1032,6 @@
      * @param {*}      previousValue value to restore (optional)
      */
     function renderInputForField(field, previousValue) {
-      const meta = FIELD_TYPES[field.type] || FIELD_TYPES.string;
       const inputId = "input-" + field.id;
 
       const wrapper = document.createElement("div");
@@ -987,11 +1039,10 @@
         "rendered-field" +
         (field.type === "boolean" ? " rendered-field--boolean" : "");
 
-      const input = document.createElement("input");
-      input.type = meta.inputType || "text";
-      input.id = inputId;
+      const control = createFieldControl(field);
+      control.id = inputId;
       // Stable id link lets us read/restore values regardless of key.
-      input.dataset.fieldId = field.id;
+      control.dataset.fieldId = field.id;
 
       const labelEl = document.createElement("label");
       labelEl.htmlFor = inputId;
@@ -999,20 +1050,25 @@
 
       // Restore previously entered value where possible.
       if (field.type === "boolean") {
-        input.checked = Boolean(previousValue);
+        control.checked = Boolean(previousValue);
       } else if (previousValue !== undefined && previousValue !== null) {
-        input.value = previousValue;
+        control.value = previousValue;
       }
 
       // Any input change refreshes the JSON preview in real time.
-      input.addEventListener("input", updateJsonPreview);
-      input.addEventListener("change", updateJsonPreview);
+      control.addEventListener("input", updateJsonPreview);
+      control.addEventListener("change", updateJsonPreview);
 
-      // Boolean renders the input before its label for a toggle layout.
+      // Free-text areas grow to fit their content as the user types.
+      if (field.type === "string") {
+        control.addEventListener("input", () => autoSizeTextarea(control));
+      }
+
+      // Boolean renders the control before its label for a toggle layout.
       if (field.type === "boolean") {
-        wrapper.append(input, labelEl);
+        wrapper.append(control, labelEl);
       } else {
-        wrapper.append(labelEl, input);
+        wrapper.append(labelEl, control);
       }
       return wrapper;
     }
@@ -1132,26 +1188,88 @@
       }[ch]));
     }
 
+    /* ---- Word document formatting -----------------------------
+       All Word output uses Arial 11pt. Object/group names (which
+       include product names) render as bold header rows, and every
+       leaf value sits in one shared 3-column table so that all colons
+       align to the same column boundary regardless of nesting depth. */
+
+    const WORD_FONT_FAMILY = "Arial, sans-serif";
+    const WORD_FONT_SIZE_PT = 11;
+    const WORD_INDENT_PT = 18; // left indent added per nesting level
+
+    /** True when a value represents a nested group (array or object). */
+    function isGroupValue(value) {
+      return Array.isArray(value) || (value !== null && typeof value === "object");
+    }
+
     /**
-     * Convert a (possibly nested) data value into a readable HTML
-     * bullet list for the Word document. Recurses through objects
-     * and arrays so nested groups render as indented sub-lists.
+     * Flatten a group value into [key, value] pairs. Object groups are
+     * encoded as arrays of single-key objects (see buildFieldValue), so
+     * arrays are unwrapped one level; plain objects use their entries.
      */
-    function dataToHtml(value) {
+    function groupEntries(value) {
       if (Array.isArray(value)) {
-        const items = value.map((item) => `<li>${dataToHtml(item)}</li>`).join("");
-        return `<ul>${items}</ul>`;
+        return value.flatMap((item) =>
+          item !== null && typeof item === "object"
+            ? Object.entries(item)
+            : [["", item]]
+        );
       }
-      if (value !== null && typeof value === "object") {
-        const rows = Object.entries(value)
-          .map(
-            ([key, val]) =>
-              `<li><strong>${escapeHtml(key)}:</strong> ${dataToHtml(val)}</li>`
-          )
-          .join("");
-        return `<ul>${rows}</ul>`;
+      return Object.entries(value);
+    }
+
+    /** Bold header row for a group/product name at a given depth. */
+    function wordHeaderRow(name, depth) {
+      const indent = depth * WORD_INDENT_PT;
+      return (
+        `<tr><td colspan="3" style="font-weight:bold;padding-top:6pt;` +
+        `padding-left:${indent}pt;">${escapeHtml(name)}</td></tr>`
+      );
+    }
+
+    /** Aligned "label : value" row for a single leaf field. */
+    function wordLeafRow(label, value, depth) {
+      const indent = depth * WORD_INDENT_PT;
+      const display = value === null || value === "" ? "" : String(value);
+      return (
+        `<tr>` +
+        `<td style="padding-left:${indent}pt;white-space:nowrap;vertical-align:top;">` +
+        `${escapeHtml(label)}</td>` +
+        `<td style="padding:0 8pt;vertical-align:top;">:</td>` +
+        `<td style="vertical-align:top;">${escapeHtml(display)}</td>` +
+        `</tr>`
+      );
+    }
+
+    /**
+     * Recursively build the table rows for one key/value pair.
+     * Groups emit a bold header followed by their (indented) children;
+     * leaves emit a single aligned row.
+     */
+    function buildWordRows(key, value, depth) {
+      if (isGroupValue(value)) {
+        return (
+          wordHeaderRow(key, depth) +
+          groupEntries(value)
+            .map(([childKey, childValue]) =>
+              buildWordRows(childKey, childValue, depth + 1)
+            )
+            .join("")
+        );
       }
-      return escapeHtml(String(value));
+      return wordLeafRow(key, value, depth);
+    }
+
+    /** Build the full Word <body> HTML for a collected data object. */
+    function buildWordBody(data) {
+      const rows = Object.entries(data)
+        .map(([key, value]) => buildWordRows(key, value, 0))
+        .join("");
+      return (
+        `<p style="font-weight:bold;">Form Data</p>` +
+        `<table style="border-collapse:collapse;">${rows}</table>`
+      );
     }
 
     /**
@@ -1162,13 +1280,19 @@
      * @param {string} bodyHtml HTML for the document <body>
      */
     function downloadWordFile(filename, bodyHtml) {
+      // Force Arial 11pt everywhere so the exported document matches the
+      // requested styling in Word (which reads these inline CSS rules).
+      const baseFont =
+        `font-family:${WORD_FONT_FAMILY};font-size:${WORD_FONT_SIZE_PT}pt;`;
       const docHtml =
         "<!DOCTYPE html>" +
         "<html xmlns:o='urn:schemas-microsoft-com:office:office' " +
         "xmlns:w='urn:schemas-microsoft-com:office:word' " +
         "xmlns='http://www.w3.org/TR/REC-html40'>" +
-        "<head><meta charset='utf-8'><title>Form Data</title></head>" +
-        "<body>" + bodyHtml + "</body></html>";
+        "<head><meta charset='utf-8'><title>Form Data</title>" +
+        `<style>body,table,tr,td,p{${baseFont}}</style>` +
+        "</head>" +
+        `<body style="${baseFont}">` + bodyHtml + "</body></html>";
       downloadTextFile(filename, docHtml, "application/msword");
     }
 
@@ -1197,8 +1321,7 @@
         showStatus("Add at least one field before exporting.");
         return;
       }
-      const body = "<h1>Form Data</h1>" + dataToHtml(buildDataObject());
-      downloadWordFile("form_data.doc", body);
+      downloadWordFile("form_data.doc", buildWordBody(buildDataObject()));
       showStatus("Downloaded form_data.doc");
     }
 
